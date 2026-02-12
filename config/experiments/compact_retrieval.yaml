@@ -1,0 +1,83 @@
+# Compact retrieval-focused configuration.
+#
+# Evaluates lexical (BM25), semantic (VectorDB), and hybrid retrieval
+# strategies with multiple parameter variations.  Useful for finding
+# the best retrieval approach before optimizing generation.
+#
+# Prerequisites:
+#   - OPENAI_API_KEY environment variable set (for embeddings)
+#
+# Usage:
+#   python scripts/run_optimization.py \
+#       --config config/experiments/compact_retrieval.yaml \
+#       --qa_data_path data/qa.parquet \
+#       --corpus_data_path data/corpus.parquet
+
+node_lines:
+- node_line_name: retrieve_node_line
+  nodes:
+    - node_type: lexical_retrieval
+      strategy:
+        metrics: [retrieval_f1, retrieval_recall, retrieval_precision,
+                  retrieval_ndcg, retrieval_map, retrieval_mrr]
+        speed_threshold: 10
+      top_k: 10
+      modules:
+        - module_type: bm25
+          bm25_tokenizer: [porter_stemmer, space]
+
+    - node_type: semantic_retrieval
+      strategy:
+        metrics: [retrieval_f1, retrieval_recall, retrieval_precision,
+                  retrieval_ndcg, retrieval_map, retrieval_mrr]
+        speed_threshold: 10
+      top_k: 10
+      modules:
+        - module_type: vectordb
+          vectordb: default
+
+    - node_type: hybrid_retrieval
+      strategy:
+        metrics: [retrieval_f1, retrieval_recall, retrieval_precision,
+                  retrieval_ndcg, retrieval_map, retrieval_mrr]
+        speed_threshold: 10
+      top_k: 10
+      modules:
+        - module_type: hybrid_rrf
+          weight_range: (4,80)
+        - module_type: hybrid_cc
+          normalize_method: [mm, tmm, z, dbsf]
+          weight_range: (0.0, 1.0)
+          test_weight_size: 51
+
+- node_line_name: post_retrieve_node_line
+  nodes:
+    - node_type: prompt_maker
+      strategy:
+        metrics:
+          - metric_name: bleu
+          - metric_name: meteor
+          - metric_name: rouge
+        speed_threshold: 10
+        generator_modules:
+          - module_type: llama_index_llm
+            llm: openai
+            model: [gpt-4o-mini]
+      modules:
+        - module_type: fstring
+          prompt:
+            - "Answer the question using the provided passages. \n\n Passages: {retrieved_contents} \n\n Question: {query} \n\n Answer:"
+            - "{retrieved_contents} \n\n Read the passage carefully, and answer this question. \n\n Question: {query} \n\n Answer the question. Be concise."
+
+    - node_type: generator
+      strategy:
+        metrics:
+          - metric_name: rouge
+          - metric_name: sem_score
+            embedding_model: openai
+        speed_threshold: 10
+      modules:
+        - module_type: llama_index_llm
+          llm: [openai]
+          model: [gpt-4o-mini]
+          temperature: [0.5, 1.0]
